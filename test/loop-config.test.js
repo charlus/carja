@@ -101,3 +101,17 @@ test("F3: mergeSandboxSettings adds domains without touching the template or dro
   assert.equal(out.sandbox.failIfUnavailable, true);
   assert.equal(out.sandbox.enabled, true);
 });
+
+// Field 2026-12-09 (eurassistant): `poetry install -q` failed with no output, and
+// the run escalated "(no output)". The loop runs it again without -q to show why.
+test("withoutQuietFlags drops -q, -qq and --quiet, and is null when there is none", async () => {
+  const { withoutQuietFlags } = await import("../src/loop/config.js");
+  assert.equal(
+    withoutQuietFlags(".venv/bin/poetry lock --no-update -q && .venv/bin/poetry install --no-root -q"),
+    ".venv/bin/poetry lock --no-update && .venv/bin/poetry install --no-root"
+  );
+  assert.equal(withoutQuietFlags("pip install -qq -r r.txt"), "pip install -r r.txt");
+  assert.equal(withoutQuietFlags("npm ci --quiet"), "npm ci");
+  assert.equal(withoutQuietFlags("npm ci --no-audit"), null);
+  assert.equal(withoutQuietFlags("tool -qx"), null);
+});

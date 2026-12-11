@@ -71,7 +71,7 @@ const RUNNING = new Set(["running", "pending", "created", "waiting_for_resource"
  * @returns {Promise<{code: 0|1|2, lines: string[], next: string, merged: string[]}>}
  *   code 0: every item is merged (dry run: every item can be); 2: the owner must act; 1: a problem stopped the walk.
  */
-export async function walkStack({ project, entries, forges, defaults, confirm = null, dryRun = false, waitMs = 20 * 60_000, pollMs = 20_000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), needsOf = ownerNeeds, cmd = `carja merge-stack ${project}`, closedNext = `Next: \`carja loop ${project}\` builds it again, with everything above it.`, doneNext = `Next: deploy and test the product. Then \`git pull\` in this folder (it removes the merged items' worktrees), and \`carja loop ${project}\` if the project has items left to build.`, resolveConflict = null, keyOf = (e, n) => n }) {
+export async function walkStack({ project, entries, forges, defaults, confirm = null, dryRun = false, waitMs = 20 * 60_000, pollMs = 20_000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), needsOf = ownerNeeds, cmd = `carja merge-stack ${project}`, closedNext = `Next: \`carja loop ${project}\` builds it again, with everything above it.`, doneNext = `Next: deploy and test the product. Then \`git pull\` in this folder (it removes the merged items' worktrees), and \`carja loop ${project}\` if the project has items left to build.`, resolveConflict = null, keyOf = (e, n) => n, mode = "each" }) {
   const items = entries.filter((e) => !e.merged);
   const lines = [];
   const merged = [];
@@ -82,7 +82,208 @@ export async function walkStack({ project, entries, forges, defaults, confirm = 
     return { code: c, lines, next: n, merged };
   };
   if (!items.length) return { code: 0, lines: [`${project}: no MR waits for a merge.`], next: "Next: nothing.", merged };
+
+  /**
+   * Merge one MR: move it to the default branch, wait for its pipeline, take the
+   * default branch into a Carja-state conflict, retry a red pipeline once, merge
+   * at the checked head. Returns {} when merged, or {stop: [code, line, next]}.
+   */
+  const land = async ({ e, label, s, x: first, partial = "" }) => {
+    const f = forges[s.key];
+    const base = defaults[s.key];
+    const read = async () => (f ? f.status(s.url) : null);
+    let x = first;
+    if (x.target !== base) {
+      const r = await f.retarget(s.url, base);
+      if (!r?.ok) return { stop: [1, `${label}: stopped. ${s.url} still targets ${x.target ?? "the item below"} and the forge refused to move it to ${base}${r?.reason ? `: ${r.reason}` : ""}.`, `Next: change its target to ${base} on the forge, then run \`${cmd}\` again.`] };
+      x = await read();
+    }
+    // Wait for a running pipeline, or for the forge to compute mergeability.
+    const wait = async () => {
+      let waited = 0;
+      while (x && (RUNNING.has(x.pipeline) || x.checking) && waited < waitMs) {
+        await sleep(pollMs);
+        waited += pollMs;
+        x = await read();
+      }
+    };
+    await wait();
+    // A backlog item's state MR conflicts once another item's state MR is merged:
+    // both edit the task backlog and the ship-log. Take the default branch into
+    // it, keeping both sides of each Carja document; any other conflict stays.
+    if (x?.conflict && s.key === "outer" && resolveConflict) {
+      const rc = await resolveConflict({ entry: e, side: s, base });
+      if (!rc?.merged) return { stop: [1, `${label}: stopped. ${s.url} has a conflict${rc?.reason ? `: ${rc.reason}` : ""}.${partial}`, `Next: on its branch, merge ${base} into it, resolve, run verify, push, then run \`${cmd}\` again. Ask the owner only when the two sides are a product choice.`] };
+      lines.push(`${label}: took ${base} into ${shortRef(s.url)}, both sides kept in ${rc.files.map((file) => `\`${file}\``).join(", ")}.`);
+      await sleep(pollMs);
+      x = await read();
+      for (let t = 0; x && x.conflict && t < 3; t++) {
+        await sleep(pollMs);
+        x = await read();
+      }
+      await wait();
+    }
+    // F22: a red pipeline is often a flaky job. Retry it once, then wait again.
+    let retried = false;
+    if (x?.pipeline === "failed" && typeof f.retryPipeline === "function") {
+      const rr = await f.retryPipeline(s.url, { head: x.head });
+      if (rr?.ok) {
+        retried = true;
+        lines.push(`${label}: the pipeline of ${shortRef(s.url)} failed; retried once.`);
+        await sleep(pollMs);
+        x = await read();
+        await wait();
+      }
+    }
+    if (!x) return { stop: [1, `${label}: stopped. The forge does not answer for ${s.url}.${partial}`, `Next: run \`${cmd}\` again.`] };
+    if (x.conflict) return { stop: [1, `${label}: stopped. ${s.url} has a conflict.${partial}`, `Next: on its branch, merge the target branch into it, resolve, run verify, push (in Carja documents, keep both sides), then run \`${cmd}\` again. Ask the owner only when the two sides are a product choice.`] };
+    if (x.pipeline === "failed") return { stop: [1, `${label}: stopped. The pipeline of ${s.url} failed${retried ? " again after one retry" : ""}.${partial}`, `Next: read the failed job, push a fix to the branch, then run \`${cmd}\` again.`] };
+    if (x.pipeline === "manual") return { stop: [1, `${label}: stopped. The pipeline of ${s.url} waits on a manual job.${partial}`, `Next: run or skip the job on the forge, then run \`${cmd}\` again.`] };
+    if (RUNNING.has(x.pipeline) || x.checking) return { stop: [1, `${label}: stopped. The pipeline of ${s.url} is still running after ${Math.round(waitMs / 60_000)} min.${partial}`, `Next: run \`${cmd}\` again when it ends.`] };
+
+    let r = await f.merge(s.url, { head: x.head, source: x.source ?? s.branch });
+    if (!r?.ok) {
+      await sleep(pollMs);
+      const again = await read();
+      if (again?.state === "open" && again.head === x.head && again.pipeline !== "failed" && !again.conflict) r = await f.merge(s.url, { head: x.head, source: x.source ?? s.branch });
+    }
+    let after = await read();
+    for (let t = 0; after?.state !== "merged" && t < 3; t++) {
+      await sleep(pollMs);
+      after = await read();
+    }
+    if (after?.state !== "merged") return { stop: [1, `${label}: stopped. The forge did not merge ${s.url}${r?.reason ? `: ${r.reason}` : ""}.${partial}`, `Next: read the MR on the forge, then run \`${cmd}\` again.`] };
+    merged.push(s.url);
+    return {};
+  };
+
   lines.push(`${project}: ${items.length} item${sp(items.length)}, bottom first.${dryRun ? " Dry run: nothing is merged." : ""}`);
+
+  if (mode === "top") return walkTop();
+
+  /**
+   * Top mode (owner, 2026-12-11: "each MR merge costs a pipeline"). The run of
+   * items that need no owner step, bottom first, lands through ONE merge per
+   * repository: the MRs below the highest one are moved to the default branch
+   * first, then the highest is merged, and the forge marks the others merged
+   * when their commits land (GitHub and GitLab both do; not proven on GitLab).
+   * The run ends before an item that needs the owner, or with a confirmed one,
+   * whose after-merge steps then stop the walk.
+   */
+  async function walkTop() {
+    const run = [];
+    let held = null; // the item the run stops before: {kind: "needs"|"closed", ...}
+    let after = null; // a confirmed item's steps after its merge
+    for (let i = 0; i < items.length; i++) {
+      const n = i + 1;
+      const e = items[i];
+      const label = `${n}. ${e.title}`;
+      const sides = [...(e.code ? [{ key: "code", ...e.code }] : []), { key: "outer", ...e.outer }];
+      const st = [];
+      for (const s of sides) st.push(forges[s.key] ? await forges[s.key].status(s.url) : null);
+      const missing = sides.find((s, k) => !st[k]);
+      if (missing) return stop(1, `${label}: stopped. The forge does not answer for ${missing.url ?? "its MR (no URL recorded)"}.`, `Next: check \`${missing.key === "code" ? "the code repository's" : "this repository's"}\` forge login, then run \`${cmd}\` again.`);
+      if (st.every((x) => x.state === "merged")) {
+        lines.push(`${label}: already merged.`);
+        continue;
+      }
+      const closed = sides.find((s, k) => st[k].state === "closed");
+      if (closed) {
+        held = { kind: "closed", line: `${label}: closed without a merge (${closed.url}).` };
+        break;
+      }
+      const needs = needsOf(e);
+      const key = keyOf(e, n);
+      if (needs.length && confirm !== key) {
+        held = { kind: "needs", n, key, label, needs };
+        break;
+      }
+      run.push({ e, n, label, sides, st });
+      if (needs.length) {
+        after = { n, needs };
+        break;
+      }
+    }
+    const span = run.length > 1 ? `items ${run[0].n}-${run[run.length - 1].n}` : run[0]?.label;
+    // The highest MR of each repository in the run, and the open ones below it.
+    const plan = ["code", "outer"]
+      .map((key) => {
+        const holders = run.filter((r) => r.sides.some((s) => s.key === key));
+        if (!holders.length) return null;
+        const at = (r) => r.sides.findIndex((s) => s.key === key);
+        const top = holders[holders.length - 1];
+        const lower = holders.slice(0, -1).map((r) => ({ r, s: r.sides[at(r)], x: r.st[at(r)] })).filter((l) => l.x.state !== "merged");
+        return { key, top: { r: top, s: top.sides[at(top)], x: top.st[at(top)] }, lower };
+      })
+      .filter(Boolean);
+    const needsBlock = (h) => [`${h.label}: needs you before the merge:`, ...h.needs.map((a) => `   - ${a}`)].join("\n");
+    const needsNext = (h) => `Next: do the steps above that come before the merge, then run \`${cmd} --confirm ${h.key}\`.`;
+
+    if (dryRun) {
+      if (run.length) {
+        const problems = [];
+        for (const p of plan) {
+          const x = p.top.x;
+          if (x.state === "merged") continue;
+          if (x.conflict) problems.push(`${p.top.s.url} has a conflict`);
+          else if (x.pipeline === "failed") problems.push(`the pipeline of ${p.top.s.url} failed`);
+          else if (x.pipeline === "manual") problems.push(`the pipeline of ${p.top.s.url} waits on a manual job`);
+          else if (RUNNING.has(x.pipeline)) problems.push(`the pipeline of ${p.top.s.url} is running`);
+        }
+        const via = plan.map((p) => shortRef(p.top.s.url)).join(" + ");
+        if (problems.some((p) => !p.endsWith("is running"))) {
+          lines.push(`${span}: blocked. ${problems.join(", ")}.`);
+          return { code: 1, lines, next: `Next: fix the item on its branch, or rerun its pipeline, then \`${cmd} --dry-run\` again.`, merged };
+        }
+        const once = problems.length ? ` once ${problems.join(", ")}` : "";
+        lines.push(run.length > 1 ? `${span}: ready, one merge per repository through ${via}${once ? `,${once}` : ""}.` : `${span}: ready${once} (${run[0].sides.map((s) => shortRef(s.url)).join(" + ")}).`);
+      }
+      if (held?.kind === "needs") {
+        lines.push(needsBlock(held));
+        return { code: 2, lines, next: `Next: \`${cmd}\` merges up to item ${held.n - 1}. Do item ${held.n}'s steps before the merge, then \`${cmd} --confirm ${held.key}\`.`, merged };
+      }
+      if (held?.kind === "closed") return stop(1, held.line, closedNext);
+      return { code: 0, lines, next: `Next: \`${cmd}\` merges them.`, merged };
+    }
+
+    for (const p of plan) {
+      const base = defaults[p.key];
+      const f = forges[p.key];
+      for (const l of p.lower) {
+        if (l.x.target === base) continue;
+        const r = await f.retarget(l.s.url, base);
+        if (!r?.ok) return stop(1, `${l.r.label}: stopped. ${l.s.url} still targets ${l.x.target ?? "the item below"} and the forge refused to move it to ${base}${r?.reason ? `: ${r.reason}` : ""}.`, `Next: change its target to ${base} on the forge, then run \`${cmd}\` again.`);
+      }
+      if (p.top.x.state !== "merged") {
+        const res = await land({ e: p.top.r.e, label: p.top.r.label, s: p.top.s, x: p.top.x });
+        if (res.stop) return stop(...res.stop);
+      }
+      // The forge marks the MRs below as merged once their commits are on the default branch.
+      let open = p.lower;
+      for (let t = 0; open.length && t < 4; t++) {
+        if (t) await sleep(pollMs);
+        const still = [];
+        for (const l of open) {
+          const now = await f.status(l.s.url);
+          if (now?.state === "merged") merged.push(l.s.url);
+          else still.push(l);
+        }
+        open = still;
+      }
+      if (open.length) {
+        return stop(
+          1,
+          `${span}: ${shortRef(p.top.s.url)} is merged, so their commits are in ${base}, but the forge shows ${open.map((l) => `${l.s.url} still open`).join(", ")}.`,
+          `Next: check ${open.length === 1 ? "it" : "them"} on the forge, or run \`${cmd} --each\`, which merges one MR at a time.`
+        );
+      }
+    }
+    if (run.length) lines.push(run.length > 1 ? `${span}: merged through ${plan.map((p) => shortRef(p.top.s.url)).join(" + ")}, 1 merge per repository.` : `${span}: merged ${run[0].sides.map((s) => shortRef(s.url)).join(" + ")}.`);
+    if (after) return stop(2, `   Now do its steps that come after the merge:\n${after.needs.map((a) => `   - ${a}`).join("\n")}`, `Next: do the steps of item ${after.n} that come after its merge, then run \`${cmd}\` for the rest.`);
+    if (held?.kind === "needs") return stop(2, needsBlock(held), needsNext(held));
+    if (held?.kind === "closed") return stop(1, held.line, closedNext);
+    return { code: 0, lines, next: doneNext, merged };
+  }
 
   for (let i = 0; i < items.length; i++) {
     const n = i + 1;
@@ -136,73 +337,10 @@ export async function walkStack({ project, entries, forges, defaults, confirm = 
     }
 
     for (let k = 0; k < sides.length; k++) {
-      const s = sides[k];
       if (st[k].state === "merged") continue;
-      const f = forgeOf(s);
-      const base = defaults[s.key];
-      if (st[k].target !== base) {
-        const r = await f.retarget(s.url, base);
-        if (!r?.ok) return stop(1, `${label}: stopped. ${s.url} still targets ${st[k].target ?? "the item below"} and the forge refused to move it to ${base}${r?.reason ? `: ${r.reason}` : ""}.`, `Next: change its target to ${base} on the forge, then run \`${cmd}\` again.`);
-        st[k] = await read(s);
-      }
-      // Wait for a running pipeline, or for the forge to compute mergeability.
-      const wait = async () => {
-        let waited = 0;
-        while (st[k] && (RUNNING.has(st[k].pipeline) || st[k].checking) && waited < waitMs) {
-          await sleep(pollMs);
-          waited += pollMs;
-          st[k] = await read(s);
-        }
-      };
-      await wait();
-      // A backlog item's state MR conflicts once another item's state MR is merged:
-      // both edit the task backlog and the ship-log. Take the default branch into
-      // it, keeping both sides of each Carja document; any other conflict stays.
-      if (st[k]?.conflict && s.key === "outer" && resolveConflict) {
-        const rc = await resolveConflict({ entry: e, side: s, base });
-        if (!rc?.merged) return stop(1, `${label}: stopped. ${s.url} has a conflict${rc?.reason ? `: ${rc.reason}` : ""}.${k > 0 ? ` ${shortRef(sides[0].url)} is merged, ${shortRef(s.url)} is not.` : ""}`, `Next: on its branch, merge ${base} into it, resolve, run verify, push, then run \`${cmd}\` again. Ask the owner only when the two sides are a product choice.`);
-        lines.push(`${label}: took ${base} into ${shortRef(s.url)}, both sides kept in ${rc.files.map((f) => `\`${f}\``).join(", ")}.`);
-        await sleep(pollMs);
-        st[k] = await read(s);
-        for (let t = 0; st[k] && st[k].conflict && t < 3; t++) {
-          await sleep(pollMs);
-          st[k] = await read(s);
-        }
-        await wait();
-      }
-      // F22: a red pipeline is often a flaky job. Retry it once, then wait again.
-      let retried = false;
-      if (st[k]?.pipeline === "failed" && typeof f.retryPipeline === "function") {
-        const rr = await f.retryPipeline(s.url, { head: st[k].head });
-        if (rr?.ok) {
-          retried = true;
-          lines.push(`${label}: the pipeline of ${shortRef(s.url)} failed; retried once.`);
-          await sleep(pollMs);
-          st[k] = await read(s);
-          await wait();
-        }
-      }
-      const x = st[k];
-      const partial = k > 0 ? ` ${shortRef(sides[0].url)} is merged, ${shortRef(s.url)} is not.` : "";
-      if (!x) return stop(1, `${label}: stopped. The forge does not answer for ${s.url}.${partial}`, `Next: run \`${cmd}\` again.`);
-      if (x.conflict) return stop(1, `${label}: stopped. ${s.url} has a conflict.${partial}`, `Next: on its branch, merge the target branch into it, resolve, run verify, push (in Carja documents, keep both sides), then run \`${cmd}\` again. Ask the owner only when the two sides are a product choice.`);
-      if (x.pipeline === "failed") return stop(1, `${label}: stopped. The pipeline of ${s.url} failed${retried ? " again after one retry" : ""}.${partial}`, `Next: read the failed job, push a fix to the branch, then run \`${cmd}\` again.`);
-      if (x.pipeline === "manual") return stop(1, `${label}: stopped. The pipeline of ${s.url} waits on a manual job.${partial}`, `Next: run or skip the job on the forge, then run \`${cmd}\` again.`);
-      if (RUNNING.has(x.pipeline) || x.checking) return stop(1, `${label}: stopped. The pipeline of ${s.url} is still running after ${Math.round(waitMs / 60_000)} min.${partial}`, `Next: run \`${cmd}\` again when it ends.`);
-
-      let r = await f.merge(s.url, { head: x.head, source: x.source ?? s.branch });
-      if (!r?.ok) {
-        await sleep(pollMs);
-        const again = await read(s);
-        if (again?.state === "open" && again.head === x.head && again.pipeline !== "failed" && !again.conflict) r = await f.merge(s.url, { head: x.head, source: x.source ?? s.branch });
-      }
-      let after = await read(s);
-      for (let t = 0; after?.state !== "merged" && t < 3; t++) {
-        await sleep(pollMs);
-        after = await read(s);
-      }
-      if (after?.state !== "merged") return stop(1, `${label}: stopped. The forge did not merge ${s.url}${r?.reason ? `: ${r.reason}` : ""}.${partial}`, `Next: read the MR on the forge, then run \`${cmd}\` again.`);
-      merged.push(s.url);
+      const partial = k > 0 ? ` ${shortRef(sides[0].url)} is merged, ${shortRef(sides[k].url)} is not.` : "";
+      const res = await land({ e, label, s: sides[k], x: st[k], partial });
+      if (res.stop) return stop(...res.stop);
     }
     lines.push(`${label}: merged ${sides.map((s) => shortRef(s.url)).join(" + ")}.`);
     if (needs.length) return stop(2, `   Now do its steps that come after the merge:\n${needs.map((a) => `   - ${a}`).join("\n")}`, `Next: do the steps of item ${n} that come after its merge, then run \`${cmd}\` for the rest.`);

@@ -126,6 +126,7 @@ When your prompt is `.agents/workflows/spec-it.md` followed by this section, you
 - **"Feature Spec locked?" and "Implementation Plan locked?":** nobody can answer. Check the document against Spec-It's own coverage list yourself, then write it. A fresh Checker reviews both files after your beat, before any Build beat.
 - **The Brief check is required.** Answer C1–C4 from the documents, `None found.` included.
 - **Product decisions:** a two-way door, decide and log a ruling; a one-way door (cannot be undone cheaply, contradicts an earlier decision, changes what the product costs to run), write a question round (item 7 above).
+- **A new or redesigned screen with no approved mockup** (`.agents/skills/ui-mockup/SKILL.md`): write the mockup into the slice's `mockups/` folder and commit it, write the spec against it, then write a question round with one question: approve the mockup at its path (1. Approve as shown, Build implements it. 2. Change it: say what in the answer). The owner's rule is that no redesign is built before they have seen it, so this round is allowed. A minor tweak needs none: say so in the spec.
 - **Write both files** in the slice folder, commit them in this branch, then write `{ "done": true }` to `carja/1-workbench/maker-signal.json`. Do not start Build: the next beat does, from your files.
 
 ## Blueprint beat (unattended)

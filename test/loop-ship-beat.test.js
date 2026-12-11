@@ -163,3 +163,33 @@ test("the tick is found from the item's leading words, whatever the Maker did to
   assert.equal(checkShipEvidence({ rootShipLog: ROOT_LOG, branchShipLog: ROOT_LOG + NEW_ENTRY, body: BODY, backlog: { title, after: untouched } }).ok, false);
   assert.doesNotMatch(renderShipAssignment({ title, source: { kind: "backlog" } }), / \./);
 });
+
+// Field 2026-12-02 (autopportunity): the beat wrote **Done** straight after the
+// item's name, in place of the description, and the check, matching on the
+// first 8 words of name + description, called a ticked item "not ticked" 15 times.
+test("the tick is found from the item's name, before its description", () => {
+  const title = "🚨 Prod outage detection + auto-recovery — The 2026-07-24 outage lasted ~2.5h because nothing alerted.";
+  const after = "- [x] 🚨 **Prod outage detection + auto-recovery** — **Done 2026-12-02:** detection scripts shipped. The 2026-07-24 outage lasted ~2.5h because nothing alerted.\n";
+  assert.deepEqual(checkShipEvidence({ rootShipLog: ROOT_LOG, branchShipLog: ROOT_LOG + NEW_ENTRY, body: BODY, backlog: { title, after } }).reasons, []);
+  const other = "- [x] Prod outage detection + auto-recovery dashboard — another item.\n- [ ] 🚨 Prod outage detection + auto-recovery — The 2026-07-24 outage.\n";
+  assert.equal(checkShipEvidence({ rootShipLog: ROOT_LOG, branchShipLog: ROOT_LOG + NEW_ENTRY, body: BODY, backlog: { title, after: other } }).ok, false);
+  assert.match(renderShipAssignment({ title, source: { kind: "backlog" } }), /at the end of the line/);
+});
+
+// Field 2026-12-02..09 (website): the project's ship-log is a summary table, one
+// row per ship with the For you fields inline. The beat added a row and the check,
+// which knew only `## date` headings, rejected 22 Ship beats.
+test("a new table row carrying the For you fields is a ship-log entry", () => {
+  const table = "# Ship Log\n\n## Your Ship Log\n\n| Date | Release Name | Type | Impact |\n|------|------|------|------|\n| 2026-12-01 | Old | Fix | **Impact:** a **Cost:** none **Risk:** none **Decide:** none |\n";
+  const row = "| 2026-12-09 | New thing | Fix | **Impact:** users see X. **Cost:** none. **Risk:** none. **Decide:** none. **Platform:** branch b |\n";
+  const withRow = table.replace("|------|------|------|------|\n", "|------|------|------|------|\n" + row);
+  assert.deepEqual(checkShipEvidence({ rootShipLog: table, branchShipLog: withRow, body: BODY }).reasons, []);
+  const thin = withRow.replace(" **Risk:** none. **Decide:** none.", "");
+  assert.ok(checkShipEvidence({ rootShipLog: table, branchShipLog: thin, body: BODY }).reasons.some((x) => /For you/.test(x)));
+});
+
+test("a short item with no bold name and no dash is still found once ticked", () => {
+  const title = "Fix login. Users cannot log in.";
+  const after = "- [x] Fix login. Users cannot log in. **Done 2026-12-11:** fixed.\n";
+  assert.deepEqual(checkShipEvidence({ rootShipLog: ROOT_LOG, branchShipLog: ROOT_LOG + NEW_ENTRY, body: BODY, backlog: { title, after } }).reasons, []);
+});

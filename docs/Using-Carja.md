@@ -317,13 +317,14 @@ carja watch --all [--once]
 Merge the MRs of a `carja loop <project>` run in order, or those of backlog runs, through the forge, and stop where you must act.
 
 ```
-carja merge-stack [project] [dir] [--backlog] [--dry-run] [--confirm <n>] [--wait <min>]
+carja merge-stack [project] [dir] [--backlog] [--each] [--dry-run] [--confirm <n>] [--wait <min>]
 ```
 
 | Option | What it does |
 |---|---|
 | `[project]` | The project whose stack to merge. Optional when only one project has MRs waiting. With no project waiting, the command merges the backlog runs' MRs |
 | `--backlog` | Merge the MRs a plain `carja loop` run opened, one item per backlog task, oldest first. Found on the forge: open MRs from a loop branch to the default branch, outside any project's stack. A state MR that conflicts after another item's merge takes the default branch in, both sides of each Carja document kept. `--confirm` then takes the state MR's number |
+| `--each` | Merge a project's stack one MR at a time, bottom first: one pipeline per MR on the default branch. Without it, the items up to the first one that needs you land through one merge per repository (the highest MR; the forge marks the MRs below it merged), so one pipeline. A backlog run's MRs are always merged one at a time |
 | `--dry-run` | Check every MR on the forge and list each item: ready, blocked, or needs you. Merge nothing |
 | `--confirm <n>` | You did the steps of item n that come before its merge: merge it, then stop for its steps after the merge |
 | `--wait <min>` | How long to wait for a running pipeline before it stops (default 20) |
@@ -331,7 +332,7 @@ carja merge-stack [project] [dir] [--backlog] [--dry-run] [--confirm <n>] [--wai
 Reads: `risk.owner_review`, `risk.high_means`, `risk.high_paths`, `risk.low_paths`, `risk.breaker_reverts`, `risk.breaker_days`.
 
 - `carja merge-stack notes --dry-run`: what can be merged now, and what needs you
-- `carja merge-stack notes`: merge bottom first: code MR, then state MR, no squash, source branch deleted. Stops before an item with owner actions, at a red pipeline, a conflict or a closed MR. With every MR merged, a done run's report and its messages move to carja/6-archive/loop/
+- `carja merge-stack notes`: merge the items up to the first one that needs you through their highest MR, code then state, no squash. Stops before an item with owner actions, at a red pipeline, a conflict or a closed MR. With every MR merged, a done run's report and its messages move to carja/6-archive/loop/
 - `carja merge-stack notes --confirm 2`: after the backup that item 2 asked for
 - `carja merge-stack --backlog --dry-run`: the MRs backlog runs opened: what can be merged now, and what needs you
 

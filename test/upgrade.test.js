@@ -565,6 +565,50 @@ test("on the default branch with a remote, upgrade commits on its own branch", a
   assert.doesNotMatch(stdout, /push as usual/i);
 });
 
+// Field 2026-11-25: 3 of 4 upgrade MRs conflicted, because the upgrade branch was
+// cut from a local default branch days behind its remote.
+test("upgrade fetches first and cuts its branch from the remote's default branch", async () => {
+  const dir = await makeGitInstall();
+  const main = await withRemote(dir);
+  const bare = g(dir, "remote", "get-url", "origin");
+  const other = mkdtempSync(join(tmpdir(), "cond-clone-"));
+  execFileSync("git", ["clone", "-q", bare, other]);
+  g(other, "config", "user.email", "t@t.local");
+  g(other, "config", "user.name", "t");
+  writeFileSync(join(other, "merged-elsewhere.txt"), "x\n");
+  g(other, "add", "merged-elsewhere.txt");
+  execFileSync("git", ["-C", other, "commit", "-q", "--no-verify", "-m", "merged on the forge"]);
+  g(other, "push", "-q", "origin", `HEAD:${main}`);
+  const remoteHead = g(other, "rev-parse", "HEAD");
+  const { code, stdout } = await runUpgrade(dir);
+  assert.equal(code, 0, stdout);
+  assert.equal(g(dir, "rev-parse", main), remoteHead, "the default branch was not brought up to date");
+  assert.equal(g(dir, "merge-base", "--is-ancestor", remoteHead, "HEAD") , "", "the upgrade branch is not cut from the remote's head");
+});
+
+test("upgrade refuses when the default branch has diverged from its remote", async () => {
+  const dir = await makeGitInstall();
+  const main = await withRemote(dir);
+  const bare = g(dir, "remote", "get-url", "origin");
+  const other = mkdtempSync(join(tmpdir(), "cond-clone-"));
+  execFileSync("git", ["clone", "-q", bare, other]);
+  g(other, "config", "user.email", "t@t.local");
+  g(other, "config", "user.name", "t");
+  writeFileSync(join(other, "theirs.txt"), "x\n");
+  g(other, "add", "theirs.txt");
+  execFileSync("git", ["-C", other, "commit", "-q", "--no-verify", "-m", "theirs"]);
+  g(other, "push", "-q", "origin", `HEAD:${main}`);
+  writeFileSync(join(dir, "mine.txt"), "y\n");
+  g(dir, "add", "mine.txt");
+  execFileSync("git", ["-C", dir, "commit", "-q", "--no-verify", "-m", "mine"]);
+  const before = g(dir, "rev-parse", "HEAD");
+  const { code, stdout, stderr } = await runUpgrade(dir);
+  assert.notEqual(code, 0, stdout);
+  assert.match(stderr + stdout, /diverged/);
+  assert.equal(g(dir, "rev-parse", "HEAD"), before);
+  assert.equal(g(dir, "status", "--porcelain"), "", "the refused upgrade wrote files");
+});
+
 test("on another branch, upgrade does not commit and says why", async () => {
   const dir = await makeGitInstall();
   await withRemote(dir);

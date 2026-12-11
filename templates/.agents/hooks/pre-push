@@ -65,7 +65,7 @@ carja_find_project_root
 # pre-commit that lands on exactly this content is an upgrade, not a neutering,
 # and needs no waiver at push. Forging a match means editing pre-push as well —
 # both entry scripts, the stated limit. Pinned by test/hooks-registry-drift.test.js.
-CARJA_OFFICIAL_PRECOMMIT_SHA256="96f57c198220f6f0ed861e656d81d31ee376649638e95e0f9695425b2a95b033"
+CARJA_OFFICIAL_PRECOMMIT_SHA256="77647dfda8dd59ebcd92f3fbb979768d934b0e70077d11798f50d2e113f0b3f6"
 
 # git feeds one line per pushed ref: <local ref> <local sha> <remote ref> <remote sha>.
 PUSH_LINES="$(cat)"

@@ -1,6 +1,6 @@
 // src/commands/merge-stack.js
 //
-// `carja merge-stack [project] [dir] [--backlog] [--dry-run] [--confirm <n>] [--wait <min>]`:
+// `carja merge-stack [project] [dir] [--backlog] [--each] [--dry-run] [--confirm <n>] [--wait <min>]`:
 // merge a stacked run's MRs in order, through the forge, or the MRs a backlog
 // run opened (`--backlog`, or no project named and no project stack waiting).
 // The walk and the forges are src/loop/merge-stack.js, the backlog items
@@ -137,6 +137,8 @@ export async function mergeStackCommand(args, { cwd, stdout, stderr }) {
     dryRun: args.includes("--dry-run"),
     waitMs: waitMin * 60_000,
     pollMs,
+    // Top by default (owner, 2026-12-11): one merge, one pipeline, per repository.
+    mode: args.includes("--each") ? "each" : "top",
   });
   if (inForce.gitCommonDir && !args.includes("--dry-run")) await recordAutoMerges(inForce.gitCommonDir, ledgerItems(project, unreviewed, r.merged));
   // Every MR merged: a done run's report and messages leave the workbench, to the archive.

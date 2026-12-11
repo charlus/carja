@@ -113,6 +113,7 @@ Draft a Feature Spec with only these sections:
 The `## Brief check` heading is required: the `pre-commit` hook rejects a `feature-spec.md` without it.
 
 ### Discussion Round
+* **A new or redesigned screen:** run `.agents/skills/ui-mockup/SKILL.md` first and show the mockup, not a description. A minor tweak needs none: say so in the spec.
 * *"Does this spec capture what you want? Anything to add or remove?"*
 * Iterate until approved
 

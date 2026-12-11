@@ -14,8 +14,8 @@
 //   **If wrong:** <what a wrong choice costs>
 //   Answer:
 //
-// The owner writes a number, or "your pick", after `Answer:`, or on the line
-// under an empty `Answer:`. All pure.
+// The owner writes a number, "your pick" or their own words after `Answer:`,
+// or on the line under an empty `Answer:`. All pure.
 
 import { parseRulings } from "./rulings.js";
 
@@ -84,16 +84,32 @@ export function checkRound(round) {
   return { ok: reasons.length === 0, reasons };
 }
 
-function validAnswer(q) {
-  if (!q.answer) return false;
-  if (/^your pick$/i.test(q.answer)) return true;
-  const n = q.answer.match(/^(\d+)/)?.[1];
-  return Boolean(n && q.options.some((o) => String(o.n) === n));
+/**
+ * Why a question's answer is not usable, or null when it is. An answer is a
+ * number of one of its options, "your pick", or the owner's own words: the beat
+ * reads the answered round and applies each answer (owner, 2026-12-09: a
+ * free-text answer was ignored and two runs stopped at once).
+ */
+export function answerProblem(q) {
+  if (!q.answer) return `Q${q.n} has no answer after \`Answer:\``;
+  if (/^your pick$/i.test(q.answer)) return null;
+  const n = q.answer.match(/^(\d+)\b/)?.[1];
+  if (n && !q.options.some((o) => String(o.n) === n)) return `Q${q.n}: ${n} is not one of its options (${q.options.map((o) => o.n).join(", ")})`;
+  return null;
 }
 
-/** True when every question has a number of one of its options, or "your pick". */
+function validAnswer(q) {
+  return answerProblem(q) === null;
+}
+
+/** True when every question has an option number, "your pick", or the owner's own words. */
 export function roundAnswered(round) {
   return Boolean(round?.questions?.length) && round.questions.every(validAnswer);
+}
+
+/** One line per question that still needs the owner, for the run's output. */
+export function roundProblems(round) {
+  return (round?.questions ?? []).map(answerProblem).filter(Boolean);
 }
 
 /**

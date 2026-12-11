@@ -31,7 +31,7 @@ import { parseTriggerPayload, applyTrigger, renderTriggerDoc } from "../loop/tri
 import { allowedToolsFor } from "../loop/untrusted.js";
 import { writeBeatLog, BEAT_LOG_DIR, AUDIT_FILE } from "../loop/beat-log.js";
 import { syncLoopStateInto, hideFromGit, MAKER_SIGNAL_REL, untrackedPaths, hideSetupArtifacts } from "../loop/state-sync.js";
-import { QUESTIONS_REL, roundKey, parseRound, checkRound, roundAnswered } from "../loop/questions.js";
+import { QUESTIONS_REL, roundKey, parseRound, checkRound, roundAnswered, roundProblems } from "../loop/questions.js";
 import { stage as loopStage, stageWorkflowPath } from "../loop/stages.js";
 import { commandHelp } from "../usage.js";
 import { nextAfterLoop } from "../next-step.js";
@@ -50,7 +50,7 @@ import { pruneMergedLoopWorktrees, LOOP_PREFIX, WORK_PREFIX, remoteLoopBranches,
 import { forgeMergedHead } from "../live-state.js";
 import { readReady } from "../loop/ready-queue.js";
 import { gitCommonDir as gitDirOf } from "./loop-take.js";
-import { parseLoopConfig, parsePriorities, resolveForge, mergeSandboxSettings, withRoleModels, effectiveModels, effectiveEfforts } from "../loop/config.js";
+import { parseLoopConfig, parsePriorities, resolveForge, mergeSandboxSettings, withRoleModels, effectiveModels, effectiveEfforts, withoutQuietFlags } from "../loop/config.js";
 import { describeModels } from "../loop/profiles.js";
 import { makeEmitter } from "../loop/events.js";
 import { positionals, looksLikeProject, runKey, scopedState, scopeLoopConfig, RUNS_DIR } from "../loop/scope.js";
@@ -182,6 +182,17 @@ async function atomicWriteJson(path, obj) {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(tmp, `${JSON.stringify(obj, null, 2)}\n`, "utf8");
   await rename(tmp, path);
+}
+
+/**
+ * Run loop.install. When it fails with no output, run it once more without its
+ * quiet flags, so the escalation carries the error and not "(no output)".
+ */
+async function runInstall(cmd, cwd) {
+  const res = await sh(cmd, cwd);
+  if (res.exitCode === 0 || res.output.trim()) return res;
+  const loud = withoutQuietFlags(cmd);
+  return loud ? sh(loud, cwd) : res;
 }
 
 export function sh(cmd, cwd) {
@@ -760,7 +771,7 @@ async function mergeUnreviewed({ root, scope, entries, loopConfig, risk, stackPa
   stdout.write(`\n[CARJA LOOP] merging the items your risk setting does not review (risk.owner_review: ${risk.ownerReview.join(", ")})\n`);
   const unreviewed = entries.filter((e) => !e.merged && needsUnder(risk)(e).length === 0);
   // A project pipeline can take 40 to 50 minutes (owner, 2026-11-18): wait up to an hour per MR.
-  const r = await walkStack({ project: scope, entries, forges, defaults, needsOf: needsUnder(risk), pollMs, waitMs: 60 * 60_000 });
+  const r = await walkStack({ project: scope, entries, forges, defaults, needsOf: needsUnder(risk), pollMs, waitMs: 60 * 60_000, mode: "top" });
   if (inForce.gitCommonDir) await recordAutoMerges(inForce.gitCommonDir, ledgerItems(scope, unreviewed, r.merged));
   r.breaker = risk.breaker ?? null;
   r.risk = risk;
@@ -2006,7 +2017,7 @@ export async function loopCommand(args, { cwd, stdout, stderr, stack = null }) {
         const list = inherited.map((d) => `${d.name} ${String(d.spec ?? "").replace(/^[=~^<>!\s]+/, "")}`.trim()).join(", ");
         stdout.write(`[CARJA LOOP] ${task.id}: ${list} added by the items below; checked again and installed with loop.install (outside the sandbox).\n`);
         const env = `export CARJA_ROOT=${JSON.stringify(root)}${codeRoot ? ` CARJA_CODE_ROOT=${JSON.stringify(codeRoot)}` : ""}; `;
-        const res = await sh(`${env}${loopConfig.install}`, code ?? cwd);
+        const res = await runInstall(`${env}${loopConfig.install}`, code ?? cwd);
         if (res.exitCode !== 0) return { escalate: true, reason: `loop.install failed for the dependencies the items below added (${list}), exit ${res.exitCode}: ${res.output.trim().split("\n").slice(-5).join(" | ") || "(no output)"}` };
         await audit(`task ${task.id}: installed the dependencies the items below added: ${list}`);
       }
@@ -2089,7 +2100,7 @@ export async function loopCommand(args, { cwd, stdout, stderr, stack = null }) {
       const where = code ?? cwd;
       stdout.write(`[CARJA LOOP] ${task.id}: ${toInstall.map((t) => `${t.dep.name} ${t.check.facts.version}`).join(", ")} passed the dependency gate. Installing with loop.install (outside the sandbox).\n`);
       const env = `export CARJA_ROOT=${JSON.stringify(root)}${codeRoot ? ` CARJA_CODE_ROOT=${JSON.stringify(codeRoot)}` : ""}; `;
-      const res = await sh(`${env}${loopConfig.install}`, where);
+      const res = await runInstall(`${env}${loopConfig.install}`, where);
       if (res.exitCode !== 0) {
         const tail = res.output.trim().split("\n").slice(-5).join(" | ");
         return { escalate: true, reason: `loop.install failed after the dependency gate passed ${toInstall.map((t) => t.dep.name).join(", ")} (exit ${res.exitCode}): ${tail || "(no output)"}` };
@@ -2126,7 +2137,7 @@ export async function loopCommand(args, { cwd, stdout, stderr, stack = null }) {
     if (!(await exists(rootFile))) return { state: "none" };
     const text = await readFile(rootFile, "utf8");
     const round = parseRound(text);
-    if (!roundAnswered(round)) return { state: "unanswered", count: round.questions.length };
+    if (!roundAnswered(round)) return { state: "unanswered", count: round.questions.length, problems: roundProblems(round), file: roundRel(task) };
     const answeredRel = `${QUESTIONS_REL}/answered/${roundKey(task.id)}.md`;
     await mkdir(join(cwd, QUESTIONS_REL, "answered"), { recursive: true });
     await writeFile(join(cwd, answeredRel), text, "utf8");
@@ -2146,7 +2157,8 @@ export async function loopCommand(args, { cwd, stdout, stderr, stack = null }) {
         "a decision that cannot be undone cheaply (data model, auth model, vendor, public API), contradicts an earlier decision, or changes what the product costs to run. " +
         "A two-way door (it only changes what a user sees or does, and the MR can reverse it) is a BLOCKER: name it, and say the Maker should decide it and log a high ruling. " +
         "Each question must be answerable cold by a product owner who has not read the code: plain context, options with their consequence, a recommendation with its reason, the cost of a wrong choice. " +
-        "A question that needs the code or a long document to answer is a BLOCKER.\n",
+        "A question that needs the code or a long document to answer is a BLOCKER. " +
+        "Exception, by the owner's rule (2026-12-11: no redesign is built before the owner has seen it): a question that asks the owner to approve a UI mockup committed in the branch, by its path, is allowed.\n",
       "utf8"
     );
     return p;
@@ -2556,7 +2568,7 @@ export async function loopCommand(args, { cwd, stdout, stderr, stack = null }) {
       await audit(`run cost: ${cost}`);
     }
     const merged = final.tasks.filter((t) => t.status === "merged").length;
-    stdout.write(`\n[CARJA SWARM] finished: ${final.status} (${merged}/${final.tasks.length} tasks merged)\n`);
+    stdout.write(`\n[CARJA SWARM] finished: ${final.status} (${merged}/${final.tasks.length} MRs opened, none merged)\n`);
     // A round of questions is a planned pause for the owner, not a failure.
     return ["completed", "awaiting_review", "awaiting_answers"].includes(final.status) ? 0 : 1;
   }

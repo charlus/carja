@@ -59,7 +59,7 @@ export function renderShipAssignment(task, { branch } = {}) {
     lines.push(`- **Item:** ${cleanTitle(task.title)}`);
     if (task.source?.kind === "backlog") {
       lines.push(
-        "- **Tick it in this branch:** in `carja/2-backlog/task-backlog.md`, change its `- [ ]` to `- [x]`, remove `(loop-ready)` and any `🤖` marker, and add **Done YYYY-MM-DD** with one line on what shipped. Merging the MR is what makes it done."
+        "- **Tick it in this branch:** in `carja/2-backlog/task-backlog.md`, change its `- [ ]` to `- [x]`, remove `(loop-ready)` and any `🤖` marker, keep the item's name and description as they are, and add **Done YYYY-MM-DD** with one line on what shipped at the end of the line. Merging the MR is what makes it done."
       );
     }
   }
@@ -70,6 +70,24 @@ export function renderShipAssignment(task, { branch } = {}) {
   }
   if (branch) lines.push(`- **Branch:** \`${branch}\`. In the ship-log entry write \`Platform: branch ${branch} — MR opened by carja loop\`.`);
   return lines.join("\n");
+}
+
+/**
+ * The item's name: its leading bold span, else the text before " — ", else the
+ * whole title. A tick may rewrite the description; the name stays.
+ */
+function itemName(title) {
+  const raw = String(title ?? "").replace(/^[^\p{L}\p{N}*]+/u, "");
+  const bold = raw.match(/^\*\*(.+?)\*\*/);
+  if (bold) return bold[1];
+  return raw.split(/\s+[—–]\s+|\s+-\s+/)[0];
+}
+
+/** The ship-log's summary-table rows that start with a date: `| YYYY-MM-DD | … |`. */
+function tableRowsOf(log) {
+  return String(log ?? "")
+    .split("\n")
+    .filter((l) => /^\|\s*\d{4}-\d{2}-\d{2}\s*\|/.test(l));
 }
 
 function headingsOf(log) {
@@ -103,7 +121,14 @@ export function checkShipEvidence({ rootShipLog, branchShipLog, body, backlog = 
   const reasons = [];
   const seen = new Set(headingsOf(rootShipLog));
   const added = headingsOf(branchShipLog).filter((h) => !seen.has(h)).sort();
-  if (!added.length) {
+  // A project may keep its ship-log as a summary table, the For you fields inline
+  // in the row (field 2026-12, website). A new dated row is then the entry.
+  const seenRows = new Set(tableRowsOf(rootShipLog));
+  const addedRows = tableRowsOf(branchShipLog).filter((r) => !seenRows.has(r));
+  if (!added.length && addedRows.length) {
+    const complete = addedRows.some((r) => FOR_YOU_LINES.every((k) => new RegExp(`\\*\\*${k}:\\*\\*`).test(r)));
+    if (!complete) reasons.push("the new ship-log row has no complete For you fields (Impact, Cost, Risk, Decide)");
+  } else if (!added.length) {
     reasons.push("no new ship-log entry with a For you block");
   } else {
     const entry = entryBody(branchShipLog, added[added.length - 1]);
@@ -114,10 +139,16 @@ export function checkShipEvidence({ rootShipLog, branchShipLog, body, backlog = 
   if (backlog?.title) {
     // The item's leading words, letters and digits only: the Maker may rewrite
     // markdown, spacing and the rest of the line when it ticks it.
-    const want = matchKey(backlog.title).split(" ").slice(0, 8).join(" ");
-    const line = String(backlog.after ?? "")
+    // Matched on the item's name, as whole words: the beat may rewrite the
+    // description when it adds **Done** (field 2026-12-02, autopportunity).
+    const want = matchKey(itemName(backlog.title)).split(" ").slice(0, 8).join(" ");
+    // An exact name first, so a longer item that starts with the same words
+    // never stands in for it; then the name as a prefix of the line.
+    const items = String(backlog.after ?? "")
       .split("\n")
-      .find((l) => /^\s*- \[[ xX]\]/.test(l) && matchKey(l.replace(/^\s*- \[[ xX]\]\s*/, "")).startsWith(want));
+      .filter((l) => /^\s*- \[[ xX]\]/.test(l))
+      .map((l) => ({ l, key: matchKey(itemName(l.replace(/^\s*- \[[ xX]\]\s*/, ""))) }));
+    const line = (items.find((x) => x.key === want) ?? items.find((x) => x.key.startsWith(`${want} `)))?.l;
     if (!line || !/^\s*- \[[xX]\]/.test(line)) reasons.push(`the backlog item is not ticked: ${cleanTitle(backlog.title)}`);
   }
   if (slice && (slice.stillInBacklog || !slice.archived)) {

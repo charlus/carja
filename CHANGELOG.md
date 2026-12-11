@@ -8,6 +8,26 @@ All notable changes to Carja (named Conductor until 6.x) will be documented in t
 
 ---
 
+## [7.12.0] — 2026-12-11 — Fixes from the field logs, one merge per stack, HTML mockups for redesigns
+
+Compatibility: upgrade only
+
+From the loop logs and Claude Code sessions of the five local installs, 2026-11-11 to 2026-12-10.
+
+### Changed
+- **`carja merge-stack <project>` lands a stack through one merge per repository** (owner, 2026-12-11: "each MR merge costs a pipeline"). The items up to the first one that needs you move to the default branch, the highest MR of each repository is merged, and the forge marks the MRs below it merged. One pipeline on the default branch, not one per MR. `--each` keeps the old walk, one MR at a time. The loop's own merge of the items below `risk.owner_review` does the same. A backlog run's MRs, which do not build on each other, are still merged one at a time. Proven with a fake forge and the stub `gh` only: GitHub and GitLab both mark an MR merged when its commits reach its target branch, but this was not run against either.
+- **A new or redesigned screen is approved on an HTML mockup, not on text.** New skill `ui-mockup`: the Designer persona draws a self-contained HTML+CSS file per screen with the product's look, real data and its states, saved in a `mockups/` folder next to the document, and shows it as a Claude artifact when the harness can publish one, else as a file to open. The UX/UI Design Brief now reads the Designer persona in full at Phase 0 and runs the skill before its one approval. Spec-It and Quick-Path run it for a new or redesigned screen. In the loop, a Spec beat on a redesign with no approved mockup writes it and asks you to approve it in a question round, which the round's Checker accepts by your rule. A minor tweak needs none.
+
+### Fixed
+- **The Ship check accepts a ship-log kept as a summary table.** A new dated row carrying **Impact**, **Cost**, **Risk** and **Decide** is the entry. Website's Ship beat added such a row and was rejected 22 times in three weeks, about $35, and one item lost its MR.
+- **The Ship check finds a ticked backlog item by its name.** It matched the first 8 words of name and description, so a beat that wrote **Done** after the name was told "not ticked" (autopportunity, 15 wasted beats, 4 failed items). The beat is now also told to keep the text and add **Done** at the end of the line.
+- **The loop no longer says "merged" for an MR it only opened.** The audit line reads "MR opened (…), not merged" and the run's last line counts MRs opened. It misled agents in three installs into telling you a slice was on main.
+- **The Eval-Driven Law gate matches provider names as whole words**, so "coherent" is not `cohere`. **A comment-only change needs no eval and no test** (the TDD gate skipped it too). A docstring still counts as code. 43 `CARJA_NO_EVAL` waivers in a month on website and autopportunity.
+- **A question answered in your own words counts.** The beat reads the answered round and applies it. A number that is not an option is named in the run's output ("Q1: 7 is not one of its options"). Two eurassistant runs stopped within 5 s with no reason.
+- **A failed `loop.install` shows its error.** When it fails with no output, the loop runs it once more without `-q`/`--quiet` and escalates with that output, not "(no output)".
+- **`carja upgrade` fetches first.** On the default branch with a remote, it fetches, fast-forwards a branch that is behind, and refuses with nothing changed when local and remote have diverged. An unreachable remote is a warning. 3 of 4 upgrade MRs conflicted on 2026-11-25 because the branch was cut days behind.
+- **The refusal of `concurrency > 1` gives the real reason**: only a backlog run has a task graph, and a project run is a stack built one item at a time.
+
 ## [7.11.10] — 2026-11-25 — A slice whose Ship beat failed after the archive is shipped by the next run
 
 Compatibility: upgrade only

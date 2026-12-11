@@ -71,6 +71,13 @@
       "default": true
     },
     {
+      "name": "ui-mockup",
+      "dir": "ui-mockup",
+      "description": "Show a new or redesigned screen to the owner as an HTML+CSS mockup, never as text, approved before anything is built. Not for a minor tweak.",
+      "category": "core",
+      "default": true
+    },
+    {
       "name": "frontend-design",
       "dir": "frontend-design",
       "description": "Design thinking and decision-making for web UI. Use when designing components, layouts, color schemes, typography, or creating aesthetic interfaces. Teaches principles, not fixed values.",

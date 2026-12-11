@@ -41,7 +41,20 @@ carja_is_llm_feature_file() {
   # framework's own hooks/skills — and is more correct (an eval covers code that
   # CALLS a provider). carja_is_impl_file already excludes test files.
   carja_is_impl_file "$f" || return 1
-  grep -Eiq '(openai|@anthropic-ai|anthropic|langchain|langgraph|llama[-_]?index|google\.generativeai|@google/(genai|generative-ai)|generativeai|vertexai|bedrock-runtime|mistralai|cohere|ollama|huggingface|replicate|litellm)' "$f"
+  # Whole words only: "coherent" is not `cohere` (field 2026-12, website).
+  grep -Eiq '(^|[^[:alnum:]_])(openai|@anthropic-ai|anthropic|langchain|langgraph|llama[-_]?index|google\.generativeai|@google/(genai|generative-ai)|generativeai|vertexai|bedrock-runtime|mistralai|cohere|ollama|huggingface|replicate|litellm)($|[^[:alpha:]])' "$f"
+}
+
+# True (0) if every staged line changed in the file (added or removed) is blank
+# or a comment line (#, //, /*, *, --). Such a change cannot change what an LLM
+# feature does, so it needs no eval. A docstring is not recognised: it counts
+# as code, the safe side. $1 = repo root, $2 = path relative to it.
+carja_staged_change_is_comment_only() {
+  local root="$1" f="$2" lines
+  lines="$(git -C "$root" diff --cached -U0 --no-color -- "$f" 2>/dev/null | grep -E '^[+-]' | grep -Ev '^(\+\+\+|---)( |$)')"
+  [ -n "$lines" ] || return 1
+  printf '%s\n' "$lines" | sed -E 's/^[+-][[:space:]]*//' | grep -Ev '^$|^(#|//|/\*|\*|--)' | grep -q . && return 1
+  return 0
 }
 
 # True (0) if the path is a brief document — the artifact that records the
