@@ -27,7 +27,8 @@ description: Spec-It (Detailed Implementation Specs)
 1. **Draft** from the loaded context: Summary · User Stories, each with its Acceptance Criteria directly beneath · UI/UX Details (named screens) · Edge Cases · Out of Scope · Dependencies.
    - **Turn each listed persona's Review Lens into acceptance criteria** on the stories it concerns: empty, loading and error states for a new screen, authorisation per resource for a new endpoint, a rollback for a migration.
    - Run Grilling's **Lens Pass** with the same personas and add the **Lens decisions** section.
-2. **Present:** 3 to 5 bullets, then the document. Revise until sign-off.
+   - **A new or redesigned screen** (the Designer is listed, or the stories add or change a screen): the brief's approved mockup is the reference, named in UI/UX Details. None exists: run `.agents/skills/ui-mockup/SKILL.md` before you present. A minor tweak needs none: say so.
+2. **Present:** the mockup first when there is one, then 3 to 5 bullets, then the document. Revise until sign-off.
 3. **Brief check (Grilling's C1–C4):** check the brief against this project's `carja/` docs and current behaviour. State any hit in two sentences with its source, or say **"Brief check: none found."** It does not block.
 4. **Save:** ask "Feature Spec locked?", then write `feature-spec.md` with the **Brief check** section and the **shared understanding** paragraph. The pre-commit hook rejects a `feature-spec.md` with no Brief check section.
 

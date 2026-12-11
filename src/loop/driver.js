@@ -269,7 +269,9 @@ export function beatCeiling(state) {
  *   L1  — single beat, any permitted phase, no merge (human reviews after).
  *   L2  — multi-beat blueprint only; no code merged.
  *   L3  — multi-beat execution in a sandbox; merges via a PR (never a direct push).
- * Concurrency > 1 (swarm) is refused everywhere: the scheduler is not built yet.
+ * Concurrency > 1 (swarm) runs only at L3 on a task graph (a backlog run). A
+ * project run is a stack, each slice built on the one below, so it runs one item
+ * at a time; parallel slices wait for swarm admission (F8, Swarm-Collision-Admission.md).
  */
 export function autonomyPreflight(state) {
   const rank = levelRank(state.autonomy_level);
@@ -303,7 +305,7 @@ export function describeHalt(state, status) {
       if (concurrency > 1 && rank < LEVELS.L3)
         return "concurrency>1 (swarm) requires autonomy_level L3.";
       if (concurrency > 1 && !(Array.isArray(state.tasks) && state.tasks.length > 0))
-        return "concurrency>1 (swarm) requires a task graph in tasks[] — carve the work into tasks first.";
+        return "concurrency>1 (swarm) requires a task graph in tasks[], which only a backlog run has. A project run is a stack: each slice builds on the one below, so it runs one at a time.";
       if (state.autonomy_level === "L2" && state.phase === "execution")
         return "autonomy_level L2 is blueprint-only; use L3 for headless execution.";
       return "autonomy policy refused this run.";

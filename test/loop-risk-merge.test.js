@@ -40,7 +40,9 @@ test("owner reviews high only: the loop merges every medium item itself, and say
     for (const e of s) assert.ok(e.files, `${e.title} records its files`);
     const merged = prs(l).filter((p) => p.state === "MERGED");
     assert.equal(merged.length, 7, r.stdout);
-    assert.ok(merged.every((p) => p.merged?.method === "merge" && p.merged.sha), "merged without squash, at the checked head");
+    assert.ok(merged.every((p) => ["merge", "contained"].includes(p.merged?.method) && p.merged.sha), "merged without squash, at the checked head");
+    // Top mode: one merge per repository, the forge marks the MRs below it merged.
+    assert.equal(merged.filter((p) => p.merged.method === "merge").length, 2, r.stdout);
     assert.match(report(l), /## Merged by the loop \(4 items\)/);
     assert.match(report(l), /Risk: \*\*medium\*\*/);
     assert.match(report(l), /No MR waits for you/);

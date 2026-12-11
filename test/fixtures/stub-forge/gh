@@ -115,6 +115,21 @@ if (argv[0] === "pr" && argv[1] === "merge") {
   }
   p.state = "MERGED";
   p.merged = { method: "merge", sha: flag("--match-head-commit") };
+  // As GitHub does: an open PR to the same base whose head commit is now in
+  // that base is marked merged (merge-stack's top mode relies on it).
+  for (const o of d.prs) {
+    if (o === p || o.repo !== repo || o.state !== "OPEN" || o.base !== p.base) continue;
+    const h = headOf(o.head);
+    try {
+      if (h) {
+        bare("merge-base", "--is-ancestor", h, flag("--match-head-commit"));
+        o.state = "MERGED";
+        o.merged = { method: "contained", sha: h };
+      }
+    } catch {
+      // not contained: stays open
+    }
+  }
   save(d);
   process.exit(0);
 }

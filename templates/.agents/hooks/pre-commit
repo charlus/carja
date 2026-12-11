@@ -136,7 +136,7 @@ carja_log_waiver_fallback() {
 TRUSTED_REF=""
 git -C "$PROJECT_ROOT" rev-parse --verify -q HEAD >/dev/null 2>&1 && TRUSTED_REF="HEAD"
 
-REQUIRED="carja_is_test_file carja_is_impl_file carja_is_eval_file carja_is_llm_feature_file carja_is_brief_doc carja_has_brief_check carja_is_ship_log carja_newest_entry_has_for_you carja_deleted_test_files carja_staged_test_paths carja_added_skip_markers carja_assertion_delta carja_assertion_lines_added carja_integrity_findings carja_protected_changes carja_log_waiver"
+REQUIRED="carja_is_test_file carja_is_impl_file carja_is_eval_file carja_is_llm_feature_file carja_staged_change_is_comment_only carja_is_brief_doc carja_has_brief_check carja_is_ship_log carja_newest_entry_has_for_you carja_deleted_test_files carja_staged_test_paths carja_added_skip_markers carja_assertion_delta carja_assertion_lines_added carja_integrity_findings carja_protected_changes carja_log_waiver"
 lib_ok=1
 carja_load_lib "$TRUSTED_REF" || lib_ok=0
 missing="$(carja_missing_helpers "$REQUIRED")"
@@ -222,7 +222,8 @@ while IFS= read -r f; do
   [ -z "$f" ] && continue
   if carja_is_test_file "$f"; then
     tests=1
-  elif carja_is_impl_file "$f"; then
+  elif carja_is_impl_file "$f" && ! carja_staged_change_is_comment_only "$ROOT" "$f"; then
+    # A comment-only change cannot change behaviour: no test needed.
     impl=1
     impl_files="$impl_files\n    - $f"
   fi
@@ -236,7 +237,7 @@ while IFS= read -r f; do
   fi
   if carja_is_eval_file "$f"; then
     evals=1
-  elif carja_is_llm_feature_file "$ROOT/$f"; then
+  elif carja_is_llm_feature_file "$ROOT/$f" && ! carja_staged_change_is_comment_only "$ROOT" "$f"; then
     llm=1
     llm_files="$llm_files\n    - $f"
   fi

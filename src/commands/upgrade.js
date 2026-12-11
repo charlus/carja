@@ -117,6 +117,36 @@ async function upgradeTarget(targetDir, version) {
 }
 
 /**
+ * Bring the default branch up to date before anything is written (field
+ * 2026-11-25: 3 of 4 upgrade MRs conflicted, cut from a local branch days
+ * behind). Only on the default branch with a remote: fetch, fast-forward when
+ * behind, refuse when local and remote have diverged. An unreachable remote is
+ * a warning, not a stop: the upgrade must work offline.
+ *
+ * @returns {Promise<{ok: true, note?: string} | {ok: false, why: string}>}
+ */
+async function syncDefaultBranch(targetDir) {
+  const remotes = (await git(["remote"], targetDir)).stdout.split("\n").filter(Boolean);
+  if (!remotes.length) return { ok: true };
+  const remote = remotes.includes("origin") ? "origin" : remotes[0];
+  const current = (await git(["symbolic-ref", "--short", "-q", "HEAD"], targetDir)).stdout;
+  const target = await upgradeTarget(targetDir, "sync-check");
+  if (target.mode !== "branch" || !current) return { ok: true };
+  const fetch = await git(["fetch", "-q", remote, current], targetDir);
+  if (!fetch.ok) return { ok: true, note: `could not fetch ${remote}/${current}, so the upgrade branch starts from your local ${current}` };
+  const upstream = `refs/remotes/${remote}/${current}`;
+  if (!(await git(["rev-parse", "--verify", "-q", upstream], targetDir)).ok) return { ok: true };
+  const count = async (range) => (await git(["rev-list", range], targetDir)).stdout.split("\n").filter(Boolean).length;
+  const behind = await count(`HEAD..${upstream}`);
+  const ahead = await count(`${upstream}..HEAD`);
+  if (behind && ahead) return { ok: false, why: `your ${current} has diverged from ${remote}/${current} (${ahead} local, ${behind} remote commits). Reconcile it first, then run carja upgrade again` };
+  if (!behind) return { ok: true };
+  const ff = await git(["merge", "--ff-only", "-q", upstream], targetDir);
+  if (!ff.ok) return { ok: false, why: `could not fast-forward ${current} to ${remote}/${current}: ${ff.stderr.split("\n")[0]}` };
+  return { ok: true, note: `brought ${current} up to date with ${remote}/${current} (${behind} commit${behind === 1 ? "" : "s"})` };
+}
+
+/**
  * Commit exactly the framework files the upgrade wrote — with the protected-
  * path waiver set, so the gate still logs it — or, when that is not safe, print
  * the one command that does it.
@@ -304,6 +334,15 @@ export async function upgradeCommand(args, { cwd, stdout, stderr }) {
   const loopStateRel = join("carja", "1-workbench", "loop-state.json");
 
   try {
+    if (!dryRun && !noCommit && (await git(["rev-parse", "--is-inside-work-tree"], targetDir)).stdout === "true") {
+      const sync = await syncDefaultBranch(targetDir);
+      if (!sync.ok) {
+        stderr.write(`carja upgrade cannot start: ${sync.why}.\nNothing was changed.\n`);
+        return 1;
+      }
+      if (sync.note) stdout.write(`   ${sync.note}.\n`);
+    }
+
     // ---- Step R: a 6.x install moves from Conductor to Carja first ----
     // Everything below reads carja/ and carja.config.json, so this runs before
     // anything is read. Two commits of its own, on the upgrade's branch.

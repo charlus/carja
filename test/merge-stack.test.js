@@ -348,3 +348,76 @@ test("glab: a retry posts to the MR's head pipeline", async () => {
   assert.equal(r.ok, true);
   assert.deepEqual(seen.at(-1), ["glab", "api", "--hostname", "code.example.eu", "-X", "POST", "projects/innovation%2Fwebsite-cms/pipelines/42/retry"]);
 });
+
+// ---- Top mode (owner, 2026-12-11): "Each MR merge costs a pipeline." --------
+// The walk merges only the highest MR of each repository for the run of items
+// that need no owner step. The MRs below it were moved to the default branch
+// first, so the forge marks them merged when their commits land.
+
+/** A fake forge that marks the open MRs below a merged one as merged, as GitHub and GitLab do. */
+function topSetup(entries, { markBelow = true } = {}) {
+  const calls = [];
+  const mrs = stackMrs(entries);
+  entries.forEach((e, i) => {
+    mrs[e.outer.url].at = i;
+    if (e.code) mrs[e.code.url].at = i;
+  });
+  const forge = fakeForge(mrs, calls);
+  const plain = forge.merge;
+  forge.merge = async (url, opts) => {
+    const r = await plain(url, opts);
+    const m = mrs[url];
+    const repo = (u) => u.split("/")[3]; // "code" or "outer"
+    if (r.ok && markBelow) {
+      for (const [u, o] of Object.entries(mrs)) if (repo(u) === repo(url) && o.state === "open" && o.target === m.target && o.at < m.at) o.state = "merged";
+    }
+    return r;
+  };
+  return { calls, mrs, io: { forges: { outer: forge, code: forge }, defaults: { outer: "master", code: "main" }, sleep: async () => {}, waitMs: 1000, pollMs: 100 } };
+}
+
+test("top mode merges the highest MR of each repository once, the forge marks the rest", async () => {
+  const entries = [entry(1), entry(2), entry(3)];
+  const { calls, mrs, io } = topSetup(entries);
+  const r = await walkStack({ project: "p", entries, mode: "top", ...io });
+  assert.equal(r.code, 0, r.lines.join("\n"));
+  assert.deepEqual(calls.filter((c) => c[0] === "merge").map((c) => c[1]), ["https://f/code/3", "https://f/outer/3"]);
+  assert.ok(Object.values(mrs).every((m) => m.state === "merged"), JSON.stringify(mrs));
+  assert.equal(r.merged.length, 6, "every MR the run landed is reported, for the auto-merge ledger");
+  assert.match(r.lines.join("\n"), /1 merge per repository/);
+});
+
+test("top mode stops the run of items before one that needs the owner", async () => {
+  const entries = [entry(1), entry(2), entry(3, { ownerActions: ["Set the API key."] })];
+  const { calls, io } = topSetup(entries);
+  const r = await walkStack({ project: "p", entries, mode: "top", ...io });
+  assert.equal(r.code, 2, r.lines.join("\n"));
+  assert.deepEqual(calls.filter((c) => c[0] === "merge").map((c) => c[1]), ["https://f/code/2", "https://f/outer/2"]);
+  assert.match(r.next, /--confirm 3/);
+});
+
+test("top mode: a confirmed item is the top of its run, and its after-merge steps stop the walk", async () => {
+  const entries = [entry(1), entry(2, { ownerActions: ["Set the key, then run the migration."] }), entry(3)];
+  const { calls, io } = topSetup(entries);
+  const r = await walkStack({ project: "p", entries, mode: "top", confirm: 2, ...io });
+  assert.equal(r.code, 2, r.lines.join("\n"));
+  assert.deepEqual(calls.filter((c) => c[0] === "merge").map((c) => c[1]), ["https://f/code/2", "https://f/outer/2"]);
+  assert.match(r.lines.join("\n"), /steps that come after the merge/);
+});
+
+test("top mode stops and names an MR the forge did not mark merged", async () => {
+  const entries = [entry(1), entry(2)];
+  const { io } = topSetup(entries, { markBelow: false });
+  const r = await walkStack({ project: "p", entries, mode: "top", ...io });
+  assert.equal(r.code, 1, r.lines.join("\n"));
+  assert.match(r.lines.join("\n"), /https:\/\/f\/code\/1.*still open/);
+});
+
+test("top mode dry run says which items land through which MRs", async () => {
+  const entries = [entry(1), entry(2), entry(3)];
+  const { calls, io } = topSetup(entries);
+  const r = await walkStack({ project: "p", entries, mode: "top", dryRun: true, ...io });
+  assert.equal(r.code, 0, r.lines.join("\n"));
+  assert.equal(calls.length, 0);
+  assert.match(r.lines.join("\n"), /items 1-3: ready, one merge per repository through https:\/\/f\/code\/3 \+ https:\/\/f\/outer\/3/);
+});

@@ -34,7 +34,7 @@ description: UX/UI Design Brief (Translating Epics into Interface)
 
 1. **Which project:** **Target (fact — look it up):** If this workflow was started with a path (`/<workflow> <path>`), that folder is the Project: read from it and do not ask. If that folder holds a `handoff.md`, read it first: it lists what the previous session left open. Otherwise ask which project (or fresh). Then check for the Grand PRD at `…/[ProjectName]/blueprint/grand-prd.md` yourself.
    - **If missing:** recommend running the Grand PRD workflow first (without it there are no Epics to design for). Proceed only if the user directs otherwise.
-2. **Load context (fact — look it up):** Read the Grand PRD (Epics, problems, outcomes), the Storyboard scenes, and Main Character.
+2. **Load context (fact — look it up):** Read `.agents/personas/designer.md` in full: you work as the Designer for the whole workflow. Then read the Grand PRD (Epics, problems, outcomes), the Storyboard scenes, and Main Character.
 3. **Review the existing app (fact — look it up):** If there's a codebase, inspect current navigation, screens/routes, and patterns (lists, detail views, editing) yourself. Present where new screens fit into existing navigation and confirm patterns to follow. If greenfield, say so.
 4. **Synthesize:** Briefly state what you're designing for (Epics, key scenes, the main character's core goal, where new screens fit) and confirm before designing.
 
@@ -78,8 +78,9 @@ Work these phases in order. For **each**, apply Collaborative-Drafting's four mo
 2. **Completeness check:** every Epic has screens that deliver it; every Scene is represented in a flow.
 3. **Lens Pass:** run Grilling's Lens Pass with `.agents/personas/designer.md` on every screen: hierarchy, states, unknown values, consistency with `DESIGN.md` and with the screens it matches. Its engineering answers go into the brief, its product questions to the human.
 4. **DESIGN.md:** run `.agents/skills/design-system/SKILL.md`. No `DESIGN.md` at the code repository root yet: draft it (greenfield, or extracted from the existing code). One exists: check that every screen of this brief uses its colour roles and components, and draft the additions a new pattern needs. The draft is presented and approved together with the brief in the last step: look and feel is what the user sees.
-5. **Independent review (fresh-context design gate):** Run `.agents/skills/independent-review/SKILL.md` before saving, with a **UX/design lens** — the reviewer adopts `.agents/skills/ux-reviewer/SKILL.md` and audits the brief against `DESIGN.md` and UX heuristics (consistent interaction patterns, no gratuitous modals, navigation legibility, every Epic/Scene covered). This is the design-flavored sibling of the review gate the other blueprint workflows run; address `CHANGES REQUESTED` findings before save. (Taste calls stay with the human from the phases above; the gate checks craft and coverage, not aesthetics.)
-6. **Converge & save:** Present the complete brief and the `DESIGN.md` draft, absorb final adjustments, then — one approval — write `…/[ProjectName]/blueprint/ux-ui-design-brief.md` and `DESIGN.md`. Confirm saved.
+5. **Mockups:** run `.agents/skills/ui-mockup/SKILL.md` for every new or redesigned screen of the brief: one HTML+CSS file each in `blueprint/mockups/`, shown to the human as a page, never as text. The human approves the mockups, not a description of them.
+6. **Independent review (fresh-context design gate):** Run `.agents/skills/independent-review/SKILL.md` before saving, with a **UX/design lens** — the reviewer adopts `.agents/skills/ux-reviewer/SKILL.md` and audits the brief against `DESIGN.md` and UX heuristics (consistent interaction patterns, no gratuitous modals, navigation legibility, every Epic/Scene covered). This is the design-flavored sibling of the review gate the other blueprint workflows run; address `CHANGES REQUESTED` findings before save. (Taste calls stay with the human from the phases above; the gate checks craft and coverage, not aesthetics.)
+7. **Converge & save:** Present the mockups first, then the brief and the `DESIGN.md` draft. Absorb final adjustments in the mockups and the brief together, then — one approval — write `…/[ProjectName]/blueprint/ux-ui-design-brief.md` (with a `Mockup approved <date>` line per screen) and `DESIGN.md`. Confirm saved.
 
 ---
 
@@ -95,5 +96,6 @@ Work these phases in order. For **each**, apply Collaborative-Drafting's four mo
   ├── storyboard/
   └── blueprint/
       ├── grand-prd.md
-      └── ux-ui-design-brief.md  ← We are here
+      ├── ux-ui-design-brief.md  ← We are here
+      └── mockups/               ← one approved HTML file per screen
   ```

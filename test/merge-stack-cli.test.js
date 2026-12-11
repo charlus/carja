@@ -22,7 +22,7 @@ function mergeStack(l, args) {
 }
 
 /** Three stacked items in both repositories, their PRs open, the stack recorded as the loop leaves it. */
-function stacked() {
+function stacked({ ownerItem = 2 } = {}) {
   const l = layout({ prefix: "merge-stack-" });
   const prs = [];
   const entries = [];
@@ -41,7 +41,7 @@ function stacked() {
       prs.push({ n, repo: origin(dir), head: branch, base: below[key], title: `item ${i}`, state: "OPEN", url: `https://example.invalid/o/r/pull/${n}` });
       side[key] = { branch, head: G(dir, "rev-parse", "HEAD"), url: `https://example.invalid/o/r/pull/${n}` };
     }
-    entries.push({ id: `slice:notes/0${i}`, title: `slice 0${i}`, ...side, ...(i === 2 ? { ownerActions: ["Back up the database, then run the migration."] } : {}) });
+    entries.push({ id: `slice:notes/0${i}`, title: `slice 0${i}`, ...side, ...(i === ownerItem ? { ownerActions: ["Back up the database, then run the migration."] } : {}) });
     below = { outer: branch, code: branch };
   }
   G(l.code, "checkout", "-q", "main");
@@ -145,5 +145,28 @@ test("merge-stack: every MR merged by hand on the forge, the done run's report a
     assert.doesNotMatch(st.stdout, /Loop report/);
   } finally {
     rmSync(l.base, { recursive: true, force: true });
+  }
+});
+
+// Owner, 2026-12-11: "Each MR merge costs a pipeline." Top mode by default.
+test("merge-stack: by default one merge per repository lands the whole stack; --each merges one at a time", () => {
+  const l = stacked({ ownerItem: null });
+  try {
+    const r = mergeStack(l, ["notes"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /items 1-3: merged through #5 \+ #6, 1 merge per repository\./);
+    const db = JSON.parse(readFileSync(l.db, "utf8")).prs;
+    assert.deepEqual(db.map((p) => p.state), ["MERGED", "MERGED", "MERGED", "MERGED", "MERGED", "MERGED"]);
+    assert.deepEqual(db.filter((p) => p.merged.method === "merge").map((p) => p.n), [5, 6], "only the top MR of each repository is merged through the API");
+  } finally {
+    rmSync(l.base, { recursive: true, force: true });
+  }
+  const e = stacked({ ownerItem: null });
+  try {
+    const r = mergeStack(e, ["notes", "--each"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /1\. slice 01: merged #1 \+ #2\.\n2\. slice 02: merged #3 \+ #4\.\n3\. slice 03: merged #5 \+ #6\./);
+  } finally {
+    rmSync(e.base, { recursive: true, force: true });
   }
 });

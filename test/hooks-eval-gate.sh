@@ -82,6 +82,42 @@ else
 fi
 rm -rf "$D"
 
+# ---- T7: a word that only CONTAINS a provider name is not a provider ------
+# Field 2026-12 (website): "coherent" matched `cohere`; 16 waivers in a month.
+D="$(fresh_repo)"
+printf 'def score(text):\n    return "coherent" in text\n' > "$D/retention.py"
+printf 'def test_x(): assert True\n' > "$D/test_retention.py"
+git -C "$D" add -A >/dev/null 2>&1
+if git -C "$D" commit -q -m "coherent" >/tmp/t7.out 2>&1; then
+  ok "T7: 'coherent' is not the cohere provider (gate silent)"
+else
+  no "T7: a word containing a provider name fired the eval gate"; sed 's/^/      /' /tmp/t7.out
+fi
+rm -rf "$D"
+
+# ---- T8: a comment-only change to an LLM file needs no eval ---------------
+D="$(fresh_repo)"
+printf 'from anthropic import Anthropic\nc = Anthropic()\n' > "$D/agent.py"
+printf 'def test_x(): assert True\n' > "$D/test_agent.py"
+git -C "$D" add -A >/dev/null 2>&1
+CARJA_NO_EVAL=seed git -C "$D" commit -q -m seed >/dev/null 2>&1
+printf 'from anthropic import Anthropic\n# The client is shared by every request.\nc = Anthropic()\n' > "$D/agent.py"
+git -C "$D" add -A >/dev/null 2>&1
+if git -C "$D" commit -q -m "comment" >/tmp/t8.out 2>&1; then
+  ok "T8: a comment-only change to an LLM file commits without an eval or a test"
+else
+  no "T8: a comment-only change fired the eval gate"; sed 's/^/      /' /tmp/t8.out
+fi
+printf 'from anthropic import Anthropic\n# The client is shared by every request.\nc = Anthropic(max_retries=5)\n' > "$D/agent.py"
+printf 'def test_x(): assert 1 == 1\n' > "$D/test_agent.py"
+git -C "$D" add -A >/dev/null 2>&1
+if git -C "$D" commit -q -m "code" >/tmp/t8b.out 2>&1; then
+  no "T8: a code change to an LLM file committed without an eval"
+else
+  ok "T8: a code change to an LLM file still needs an eval"
+fi
+rm -rf "$D"
+
 # ---- T6: gates are INDEPENDENT — an eval doesn't satisfy the TDD gate --------
 D="$(fresh_repo)"
 printf 'import OpenAI from "openai";\nexport const c = new OpenAI();\n' > "$D/svc.ts"

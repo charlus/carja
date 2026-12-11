@@ -226,3 +226,14 @@ export function withRoleModels(adapter, models = {}, efforts = {}) {
     runShipBeat: on("ship"),
   };
 }
+
+/**
+ * The install command without its quiet flags (-q, -qq, --quiet), to run again
+ * when it failed with no output (field 2026-12-09: `poetry install -q` hid
+ * "pyproject.toml changed significantly since poetry.lock was last generated").
+ * null when the command has no such flag.
+ */
+export function withoutQuietFlags(cmd) {
+  const loud = String(cmd ?? "").replace(/(^|\s)(?:-q{1,3}|--quiet)(?=\s|$|;|&|\|)/g, "$1").replace(/[ \t]{2,}/g, " ").trim();
+  return loud === String(cmd ?? "").trim() ? null : loud;
+}

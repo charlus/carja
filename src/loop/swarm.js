@@ -179,7 +179,11 @@ async function processTask(task, { verifyCommand, runBeat, runVerify, runChecker
   // no beat. Answered: it resumes, and the beat is told where the answers are.
   if (roundFor) {
     const q = await roundFor({ task });
-    if (q?.state === "unanswered") return { task, outcome: "awaiting_answers", raised: false };
+    if (q?.state === "unanswered") {
+      // Name what is missing: a run that stops at once with no reason looks broken.
+      if (q.problems?.length) await audit(`task ${task.id}: still waiting for your answer in ${q.file ?? "its question round"}: ${q.problems.join("; ")}`);
+      return { task, outcome: "awaiting_answers", raised: false };
+    }
     if (q?.state === "answered") task.answered_round = q.path;
   }
   // A beat that signals `questions`: the round's format is checked in code, a
@@ -725,7 +729,8 @@ export async function runSwarm(state, deps) {
       if (m?.ok) {
         task.status = "merged";
         task.merge = { branch: m.branch ?? null, pr_url: m.prUrl ?? null, ...(m.codeUrl ? { code_pr_url: m.codeUrl } : {}) };
-        await audit(`task ${task.id}: merged (PR ${m.prUrl ?? "n/a"}${m.codeUrl ? `, code MR ${m.codeUrl}` : ""})`);
+        // "merged" is the task's internal status: the loop opened the MR, the owner merges it.
+        await audit(`task ${task.id}: MR opened (${m.prUrl ?? "n/a"}${m.codeUrl ? `, code MR ${m.codeUrl}` : ""}), not merged`);
         await emit("merged", { task: task.id, url: m.prUrl ?? null, code_url: m.codeUrl ?? null });
       } else {
         // Conflict / PR failure → pause and escalate (do not silently drop).

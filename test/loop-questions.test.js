@@ -10,7 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRound, checkRound, roundAnswered, decisionStats, roundKey } from "../src/loop/questions.js";
+import { parseRound, checkRound, roundAnswered, roundProblems, decisionStats, roundKey } from "../src/loop/questions.js";
 import { runSwarm, normalizeTask } from "../src/loop/swarm.js";
 import { renderAssignment } from "../src/loop/harvester.js";
 
@@ -68,6 +68,16 @@ test("roundAnswered: every question needs a number or 'your pick'", () => {
   assert.equal(roundAnswered(parseRound(ROUND)), false);
   assert.equal(roundAnswered(parseRound(ROUND.replace("Answer:\n\n## Q2", "Answer: your pick\n\n## Q2"))), true);
   assert.equal(roundAnswered(parseRound(ROUND.replace("Answer:\n\n## Q2", "Answer: 7\n\n## Q2"))), false, "7 is not an option");
+});
+
+// Owner, 2026-12-09 (eurassistant): an answer in his own words was ignored, and
+// two runs stopped within 5 s with no reason given.
+test("an answer in the owner's own words counts, and a wrong number is named", () => {
+  const words = ROUND.replace("Answer:\n\n## Q2", "Answer: allow it, but pin the newest safe version\n\n## Q2");
+  assert.equal(roundAnswered(parseRound(words)), true);
+  const seven = parseRound(ROUND.replace("Answer:\n\n## Q2", "Answer: 7\n\n## Q2"));
+  assert.ok(roundProblems(seven).some((x) => /7 is not one of its options/.test(x)), JSON.stringify(roundProblems(seven)));
+  assert.ok(roundProblems(parseRound(ROUND)).some((x) => /has no answer/.test(x)));
 });
 
 test("decisionStats counts overruled rulings and answers that took the recommendation", () => {
